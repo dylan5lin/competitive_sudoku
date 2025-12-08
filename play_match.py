@@ -48,10 +48,10 @@ def play_match(player: str, opponent: str, count: int, board_file: str, calculat
 
 
 def main():
-    multiprocessing.set_start_method('fork')
+    #multiprocessing.set_start_method('fork')
     cmdline_parser = argparse.ArgumentParser(description='Play a match between two sudoku players.')
-    cmdline_parser.add_argument('first', help="The module name of the first player's SudokuAI class (default: random_player)", default='random_player', nargs='?')
-    cmdline_parser.add_argument('second', help="The module name of the second player's SudokuAI class (default: random_player)", default='random_player', nargs='?')
+    cmdline_parser.add_argument('--first', help="The module name of the first player's SudokuAI class (default: random_player)", default='random_player', nargs='?')
+    cmdline_parser.add_argument('--second', help="The module name of the second player's SudokuAI class (default: random_player)", default='random_player', nargs='?')
     cmdline_parser.add_argument('--count', type=int, default=6, help='The number of games (default: 6)')
     cmdline_parser.add_argument('--board', type=str, default='boards/empty-2x2.txt', help='The text file containing the start position (default: boards/empty-2x2.txt)')
     cmdline_parser.add_argument('--time', type=float, default=3.0, help="The time (in seconds) for computing a move (default: 3.0)")

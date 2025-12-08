@@ -1,0 +1,7 @@
+team82_A2_A - greedy_player 1-0
+
+greedy_player - team82_A2_A 0-1
+
+team82_A2_A - greedy_player 1-0
+
+Match result: team82_A2_A - greedy_player 3-0
