@@ -91,13 +91,7 @@ class SudokuAI(competitive_sudoku.sudokuai.SudokuAI):
                     elif (row, col) in opponent_squares:
                         opponent_score += weight
             return player_score - opponent_score
-        def evaluate_board_2(state:GameState):
-            curr_player = state.current_player # index current player
-            opp_player =  3- curr_player
-            score_diff = state.scores[0] - state.scores[1]
-            potential_next = chances_to_complete_next(state, 1) - chances_to_complete_next(state, 2)
-            total_score = score_diff * 3 + potential_next * 10
-            return total_score
+ 
         
         def chances_to_complete_next(state:GameState,curr_player):
             original = state.current_player
