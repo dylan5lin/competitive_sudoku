@@ -6,7 +6,6 @@ import random
 import time
 from competitive_sudoku.sudoku import GameState, Move, SudokuBoard, TabooMove
 import competitive_sudoku.sudokuai
-from copy import deepcopy
 
 
 class SudokuAI(competitive_sudoku.sudokuai.SudokuAI):
@@ -26,7 +25,7 @@ class SudokuAI(competitive_sudoku.sudokuai.SudokuAI):
             return state.board.get((i, j)) == SudokuBoard.empty \
                    and not TabooMove((i, j), value) in state.taboo_moves \
                        and (i, j) in state.player_squares()
-        def evaluate_state(state:GameState):
+        def evaluate_state(state:GameState, center_control):
             player = our_player
             opponent = 3 - player
             current_player = state.current_player
@@ -36,63 +35,20 @@ class SudokuAI(competitive_sudoku.sudokuai.SudokuAI):
             score_diff = state.scores[player - 1] - state.scores[opponent - 1]
             # Chances to complete next difference
             player_chances = chances_to_complete_next(state, player)
-            opponent_chances = chances_to_complete_next(state, opponent)
-            chance_diff = player_chances - opponent_chances
-            # Regions completed difference
-            m = state.board.region_height()
-            n = state.board.region_width()
-            for br in range(0, N, m):
-                for bc in range(0, N, n):
-                    player_regions = 0
-                    opponent_regions = 0
-                    empty = 0
-                    for r in range(br, br + m):
-                        for c in range(bc, bc + n):
-                            cell_value = state.board.get((r, c))
-                            if cell_value == SudokuBoard.empty:
-                                empty += 1
-                            elif (r, c) in state.occupied_squares1:
-                                player_regions += 1
-                            elif (r, c) in state.occupied_squares2:
-                                opponent_regions += 1
-            region_advantage = player_regions - opponent_regions
-            center_control_diff = center_control(state, WEIGHTS, player)
-            # TODO:             
-            # Territorium control
-            # Weights optimaliseren
+            points_map = {0:0, 1:1, 2:3, 3:7}
+            player_chance_pts = points_map.get(player_chances, 15)
             # Check what moves opponent can play next turn
             if current_player != player:
                 opponent_legal_squares = len(state.player_squares())
             else:
                 opponent_legal_squares = 0
             # Features
-            features = [score_diff, chance_diff, center_control_diff, opponent_legal_squares, region_advantage]
+            features = [score_diff, player_chance_pts, center_control, opponent_legal_squares]
             # Weights for features
-            weights = [3, 5, 15, -7.5, 10]
+            weights = [3, 30, 30, -20]
             score = sum(f * w for f, w in zip(features, weights))
             return score
-        # Ignore squares where player has 'full control' (only they can play there)
-        def prioritize(state:GameState, player):
-            N = state.board.N
-            opponent = 3 - player
-            prioritized_squares = []
-            player_possible_moves = generate_all_moves(state)
-            temp = state.current_player
-            state.current_player = opponent
-            opponent_possible_squares = generate_all_moves(state)
-            opponent_squares = []
-            for move in opponent_possible_squares:
-                opponent_squares.append(move.square)
-            state.current_player = temp
-            for move in player_possible_moves:
-                if move.square not in opponent_squares:
-                    prioritized_squares.append(move)
-            return prioritized_squares
-
-
-            
-                
-        def center_weights(board: SudokuBoard): # Create weight map to assign higher weights in center squares.
+        def center_weights(board: SudokuBoard):
             N = board.N
             center = (N-1)/2
             center_squares = (center, center)
@@ -101,12 +57,10 @@ class SudokuAI(competitive_sudoku.sudokuai.SudokuAI):
             for row in range(N):
                 for col in range(N):
                     dist = abs(row - center_squares[0]) + abs(col - center_squares[1])
-                    weights[(row, col)] = max_dist - dist
+                    weights[(row, col)] = 1.5 - dist/max_dist
             return weights
-        
-        WEIGHTS = center_weights(game_state.board)
 
-        def center_control(state:GameState, weights, player): # Define center control depending on whether player dominates center squares.
+        def center_control(state:GameState, weights, player):
             board = state.board
             N = board.N
             opponent = 3 - player
@@ -114,7 +68,6 @@ class SudokuAI(competitive_sudoku.sudokuai.SudokuAI):
             opponent_score = 0
             player_squares = state.occupied_squares1 if player == 1 else state.occupied_squares2
             opponent_squares = state.occupied_squares2 if opponent == 2 else state.occupied_squares1
-            # Calculate control scores based on weight map
             for (row,col), weight in weights.items():
                 value = board.get((row, col))
                 if value != SudokuBoard.empty:
@@ -122,9 +75,24 @@ class SudokuAI(competitive_sudoku.sudokuai.SudokuAI):
                         player_score += weight
                     elif (row, col) in opponent_squares:
                         opponent_score += weight
+            return player_score - opponent_score
+        WEIGHTS = center_weights(game_state.board)
+        initial_control = center_control(game_state, WEIGHTS, our_player)
 
-            return player_score - opponent_score # Final result = difference in center dominance.
-        
+        # Ignore squares where player has 'full control' (only they can play there)
+        def prioritize(state:GameState, player, player_moves):
+            opponent = 3 - player
+            temp = state.current_player
+            state.current_player = opponent
+            opp_sq = set(state.player_squares())
+            state.current_player = temp
+            ply_sq = set(state.player_squares())
+            # Squares both can play in
+            contest_squares = ply_sq.intersection(opp_sq)
+            player_moves.sort(key=lambda move: (move.square in contest_squares, WEIGHTS[move.square]), reverse=True)
+            return player_moves
+
+
         def chances_to_complete_next(state:GameState,curr_player):
             original = state.current_player
             state.current_player = curr_player 
@@ -200,25 +168,57 @@ class SudokuAI(competitive_sudoku.sudokuai.SudokuAI):
             return moves
 
 
-        def alpha_beta_pruning(state:GameState, depth, alpha, beta, is_maximizing):
+
+        def apply_move(state:GameState, move:Move, center_control):
+            player = state.current_player
+            opponent = 3 - player
+            s = move.square
+            prev_val = state.board.get(move.square)
+            prev_scores = [state.scores[0], state.scores[1]]
+            prev_occ_1 = list(state.occupied_squares1)
+            prev_occ_2 = list(state.occupied_squares2)
+            prev_center_control = center_control
+
+            # Update board after move
+            state.board.put(move.square, move.value)
+            if player == 1:
+                state.occupied_squares1.append(move.square)
+            else:
+                state.occupied_squares2.append(move.square)
+            # Update center control score
+            weight_square = WEIGHTS[move.square]
+            new_center_control = center_control + (weight_square if player == 1 else -weight_square)
+            state.current_player = opponent
+            return (s, prev_val, player, prev_scores, prev_occ_1, prev_occ_2, prev_center_control), new_center_control
+        def undo_move(state:GameState, move_info, center_control):
+            (s, prev_val, player, prev_scores, prev_occ_1, prev_occ_2, prev_center_control) = move_info
+            opponent = 3 - player
+            # Revert board
+            state.board.put(s, prev_val)
+            state.scores[0] = prev_scores[0]
+            state.scores[1] = prev_scores[1]
+            state.occupied_squares1 = list(prev_occ_1)
+            state.occupied_squares2 = list(prev_occ_2)
+            state.current_player = player
+            return prev_center_control
+        def alpha_beta_pruning(state:GameState, depth, alpha, beta, is_maximizing, center_control):
             moves = generate_all_moves(state)
-            prioritized_squares = prioritize(state, our_player)
+            prioritized_moves = prioritize(state, our_player, moves)
+            prioritized_squares = {move.square for move in prioritized_moves}
             # Prioritize moves in prioritized squares
-            moves.sort(key=lambda move: (move in prioritized_squares), reverse=True)
+            moves.sort(key=lambda move: (move.square in prioritized_squares), reverse=True)
             moves = moves[:4]
             # Terminate search if no moves are available or depth = 0
             if moves == [] or depth == 0:
-                return evaluate_state(state), None
+                return evaluate_state(state, center_control), None
             
             # Maximizing player
             if is_maximizing:
                 max_eval = float('-inf')
                 for move in moves:
-                    #print(move.square)
-                    child = deepcopy(state)
-                    child.board.put(move.square, move.value)
-                    child.current_player = 2 if state.current_player == 1 else 1
-                    eval, _ = alpha_beta_pruning(child, depth - 1, alpha, beta, False)
+                    orig, center_val = apply_move(state, move, center_control)
+                    eval, _ = alpha_beta_pruning(state, depth - 1, alpha, beta, False, center_val)
+                    center_control = undo_move(state, orig, center_control)
                     if eval > max_eval:
                         max_eval = eval
                         best_move = move
@@ -232,10 +232,9 @@ class SudokuAI(competitive_sudoku.sudokuai.SudokuAI):
             else:
                 min_eval = float('inf')
                 for move in moves:
-                    child = deepcopy(state)
-                    child.board.put(move.square, move.value)
-                    child.current_player = 2 if state.current_player == 1 else 1
-                    eval, _ = alpha_beta_pruning(child, depth - 1, alpha, beta, True)
+                    orig, center_val = apply_move(state, move, center_control)
+                    eval, _ = alpha_beta_pruning(state, depth - 1, alpha, beta, True, center_val)
+                    center_control = undo_move(state, orig, center_control)
                     if eval < min_eval:
                         min_eval = eval
                         best_move = move
@@ -249,7 +248,7 @@ class SudokuAI(competitive_sudoku.sudokuai.SudokuAI):
             init_beta = float('inf')
             current_best = None
             for depth in range(1, max_depth + 1):
-                _, best_move = alpha_beta_pruning(state, depth, init_alpha, init_beta, True)
+                _, best_move = alpha_beta_pruning(state, depth, init_alpha, init_beta, True, initial_control)
                 if best_move is not None:
                     print(f"Depth: {depth}, Best Move: {best_move}, Value: {_}")
                     current_best = best_move
@@ -260,9 +259,9 @@ class SudokuAI(competitive_sudoku.sudokuai.SudokuAI):
             return current_best
                 
         # Initial settings for iterative deepening
-        MAX_DEPTH = 10
+        MAX_DEPTH = 50
         all_moves = generate_all_moves(game_state)
-        self.propose_move(random.choice(all_moves[:10]))
+        self.propose_move(random.choice(all_moves))
         best_move = iterative_deepening_search(game_state, MAX_DEPTH)
         if best_move is not None:
             self.propose_move(best_move)
